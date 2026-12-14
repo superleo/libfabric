@@ -113,6 +113,12 @@ refer to fi_mr(3): Memory Registration Cache section for more details.
 Only FI_MR_BASIC mode is supported. Adding regions via s/g list is supported only
 up to a s/g list size of 1. No support for binding memory regions to a counter.
 
+### MUSA receives
+On FI_EP_MSG endpoints and shared receive contexts, posting a receive
+with any FI_HMEM_MUSA descriptor returns `-FI_EOPNOTSUPP`. The CPU may
+copy inline receive data to a buffer it cannot access. Use host buffers
+for notifications and RMA for MUSA device data.
+
 ### Wait objects
 Only FI_WAIT_FD wait object is supported only for FI_EP_MSG endpoint type.
 Wait sets are not supported.
