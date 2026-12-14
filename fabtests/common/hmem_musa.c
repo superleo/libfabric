@@ -36,6 +36,11 @@
 #include <limits.h>
 #include <musa_runtime.h>
 #include <string.h>
+#if HAVE_DECL_MUMEMGETHANDLEFORADDRESSRANGE
+#include <musa.h>
+#include <unistd.h>
+static void *driver;
+#endif
 
 struct musa_ops {
 	musaError_t (*get_device_count)(int *count);
@@ -103,6 +108,12 @@ err:
 
 static void musa_unload(void)
 {
+#if HAVE_DECL_MUMEMGETHANDLEFORADDRESSRANGE
+	if (driver) {
+		dlclose(driver);
+		driver = NULL;
+	}
+#endif
 	if (musa_handle) {
 		dlclose(musa_handle);
 		musa_handle = NULL;
@@ -157,6 +168,15 @@ int ft_musa_cleanup(void)
 int ft_musa_alloc(uint64_t device, void **buf, size_t size)
 {
 	int ret;
+
+#if HAVE_DECL_MUMEMGETHANDLEFORADDRESSRANGE
+	/* DMA-BUF export requires a page-sized range within the allocation. */
+	long page = sysconf(_SC_PAGESIZE);
+
+	if (page <= 0 || size > SIZE_MAX - (page - 1))
+		return -FI_EINVAL;
+	size = (size + page - 1) & ~(page - 1);
+#endif
 
 	ret = musa_set_device(device);
 	if (ret)
@@ -276,15 +296,45 @@ int ft_musa_copy_from_hmem(uint64_t device, void *dst, const void *src,
 
 int ft_musa_get_dmabuf_fd(void *buf, size_t len, int *fd, uint64_t *offset)
 {
-	(void) buf;
-	(void) len;
-	(void) fd;
-	(void) offset;
+#if HAVE_MUSA && HAVE_DECL_MUMEMGETHANDLEFORADDRESSRANGE
+	__typeof__(&muMemGetHandleForAddressRange) export_fd;
+	__typeof__(&muMemGetAddressRange) get_range;
+	MUdeviceptr base, ptr = (MUdeviceptr) buf;
+	size_t size;
+	MUresult ret;
+
+	if (!buf || !len || !fd || !offset)
+		return -FI_EINVAL;
+	if (!driver)
+		driver = dlopen("libmusa.so.1", RTLD_NOW);
+	if (!driver)
+		return -FI_ENOSYS;
+	get_range = dlsym(driver, "muMemGetAddressRange_v2");
+	if (!get_range)
+		get_range = dlsym(driver, "muMemGetAddressRange");
+	export_fd = dlsym(driver, "muMemGetHandleForAddressRange");
+	if (!get_range || !export_fd)
+		return -FI_ENOSYS;
+	if (get_range(&base, &size, ptr) != MUSA_SUCCESS ||
+	    ptr < base || len > size || ptr - base > size - len)
+		return -FI_EFAULT;
+
+	ret = export_fd(fd, base, size, MU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD, 0);
+	if (ret != MUSA_SUCCESS)
+		return ret == MUSA_ERROR_NOT_SUPPORTED ? -FI_EOPNOTSUPP : -FI_EIO;
+
+	*offset = ptr - base;
+	return FI_SUCCESS;
+#else
 	return -FI_ENOSYS;
+#endif
 }
 
 int ft_musa_put_dmabuf_fd(int fd)
 {
-	(void) fd;
+#if HAVE_MUSA && HAVE_DECL_MUMEMGETHANDLEFORADDRESSRANGE
+	return close(fd) ? -errno : FI_SUCCESS;
+#else
 	return -FI_ENOSYS;
+#endif
 }
