@@ -97,6 +97,16 @@ static struct ibv_mr *vrb_reg_hmem_dmabuf(enum fi_hmem_iface iface,
 	 */
 	saved_errno = errno;
 	(void) ofi_hmem_put_dmabuf_fd(iface, fd);
+	/* MUSA import support can differ between GPU/NIC pairs. */
+	if (iface == FI_HMEM_MUSA) {
+		FI_INFO(&vrb_prov, FI_LOG_MR,
+			"MUSA DMA-BUF registration: length %zu, error %d\n",
+			len, mr ? 0 : saved_errno);
+		errno = saved_errno;
+		if (!mr && vrb_gl_data.peer_mem_support)
+			goto failover;
+		return mr;
+	}
 	errno = saved_errno;
 	saved_errno = 0;
 
@@ -120,6 +130,9 @@ failover:
 		}
 		return NULL;
 	}
+
+	if (iface == FI_HMEM_MUSA)
+		FI_INFO(&vrb_prov, FI_LOG_MR, "MUSA ibv_reg_mr succeeded\n");
 
 	if (failover_policy[iface] == TRY) {
 		failover_policy[iface] = ALWAYS;
@@ -262,6 +275,13 @@ vrb_reg_dmabuf(struct vrb_domain *domain, const struct fi_mr_attr *attr,
 				 attr->dmabuf->base_addr, attr->dmabuf->offset,
 				 attr->requested_key, flags, mr, attr->context,
 				 attr->iface, (uint64_t) attr->dmabuf->fd);
+
+	/* MUSA inline copies need the device ordinal, not the import fd. */
+	if (!ret && attr->iface == FI_HMEM_MUSA) {
+		struct vrb_mem_desc *md = container_of(*mr, struct vrb_mem_desc, mr_fid);
+
+		md->info.device = attr->device.musa;
+	}
 
 	return ret;
 }

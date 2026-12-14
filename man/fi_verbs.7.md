@@ -176,6 +176,16 @@ The flag is ignored if libibverbs does not define
 `IBV_ACCESS_RELAXED_ORDERING` or the platform does not support relaxed
 ordering.
 
+For FI_HMEM_MUSA, with *FI_VERBS_USE_DMABUF* enabled, the provider
+can export an existing allocation as a DMA-BUF and register the
+requested subrange. If export or import fails, the provider may fall
+back to peer memory. Set *FI_LOG_LEVEL* to `info` and *FI_LOG_SUBSYS*
+to `mr` to check which path was used.
+
+An explicit *FI_MR_DMABUF* request never falls back to peer memory.
+The application owns the file descriptor and may close it after
+`fi_mr_regattr()` returns.
+
 # RUNTIME PARAMETERS
 
 The verbs provider checks for the following environment variables.
